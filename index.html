@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>AI Resume Builder</title>
+
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+ <style>
+  #resume {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 20px;
+  background: white;
+}
+
+/* 🔥 prevent breaking inside sections */
+h2, h3, p {
+  page-break-inside: avoid;
+}
+
+/* optional */
+section {
+  page-break-inside: avoid;
+}
+ </style>
+</head>
+
+<body class="bg-gradient-to-br from-gray-900 to-black text-white">
+
+<div id="root"></div>
+
+<script type="text/babel">
+
+const downloadPDF = () => {
+  const element = document.getElementById("resume");
+
+  if (!element) return alert("Preview not found");
+
+  const opt = {
+    margin: 0.3, // 🔥 reduce margin (main fix)
+    filename: "resume.pdf",
+    image: { type: "jpeg", quality: 1 },
+    html2canvas: { scale: 2 }, // better quality
+    jsPDF: { unit: "in", format: "a4", orientation: "portrait" },
+
+    pagebreak: {
+      mode: ["avoid-all", "css", "legacy"] // 🔥 important
+    }
+  };
+
+  html2pdf().set(opt).from(element).save();
+};
+const { useState, useEffect } = React;
+
+function App() {
+
+const [form, setForm] = useState({
+  name:"", email:"", phone:"",
+  summary:"", skills:"",
+  experience:"", education:"",
+  projects:"", certifications:"",
+  coding:"", hobbies:""
+});
+
+const [errors, setErrors] = useState({});
+const [aiOutput, setAiOutput] = useState("");
+const [score, setScore] = useState(null);
+const [dark, setDark] = useState(true);
+const [template, setTemplate] = useState("modern");
+
+const formatResume = (data) => {
+  try {
+    const jsonStart = data.indexOf("{");
+    const jsonEnd = data.lastIndexOf("}") + 1;
+    const cleanJson = data.slice(jsonStart, jsonEnd);
+
+    const parsed = JSON.parse(cleanJson);
+
+    return `
+=============================
+        RESUME
+=============================
+
+   Name: ${parsed.name}
+   Email: ${parsed.email}
+   Phone: ${parsed.phone}
+
+-----------------------------
+ SUMMARY
+${parsed.summary || ""}
+
+-----------------------------
+ SKILLS
+${Object.entries(parsed.skills || {})
+  .map(([key, val]) => `• ${key}: ${val.join(", ")}`)
+  .join("\n")}
+
+-----------------------------
+ EXPERIENCE
+${parsed.experience?.map(e => `
+• ${e.title} at ${e.company}
+   ${e.location || ""}
+   ${e.dates || ""}
+  ${e.description?.join("\n  ") || ""}
+`).join("\n") || "No experience added"}
+
+-----------------------------
+ PROJECTS
+${parsed.projects?.map(p => `
+• ${p.title || ""}
+  ${p.description || ""}
+`).join("\n") || "No projects"}
+
+-----------------------------
+ EDUCATION
+${parsed.education || "Not provided"}
+
+-----------------------------
+ CERTIFICATIONS
+${parsed.certifications || "None"}
+
+-----------------------------
+CODING
+${parsed.coding || ""}
+
+-----------------------------
+ HOBBIES
+${parsed.hobbies || ""}
+
+=============================
+`;
+  } catch (err) {
+    console.log("Format error:", err);
+    return data;
+  }
+};
+// VALIDATION
+const validate = (field, value) => {
+ let err = "";
+ if (field === "name" && /\d/.test(value)) err = "Name cannot contain numbers";
+ else if (field === "email" && value && !/^\S+@\S+\.\S+$/.test(value)) err = "Invalid email";
+ else if (field === "phone" && value && !/^\d{10}$/.test(value)) err = "Phone must be 10 digits";
+ else if (!value) err = "Required field";
+
+ setErrors(prev => ({ ...prev, [field]: err }));
+};
+
+// INPUT
+const handleChange = (e) => {
+ const { name, value } = e.target;
+ setForm(prev => ({ ...prev, [name]: value }));
+ validate(name, value);
+ localStorage.setItem("resume", JSON.stringify({...form, [name]: value}));
+};
+
+useEffect(() => {
+ try {
+  const saved = JSON.parse(localStorage.getItem("resume"));
+  if (saved) setForm(saved);
+ } catch {}
+}, []);
+
+// ATS SCORE + CHART
+const calculateATS = () => {
+ let s = 40;
+ let breakdown = {
+   basic: 0,
+   content: 0,
+   keywords: 0
+ };
+
+ // 🔹 BASIC INFO
+ if (form.name && form.email && form.phone) {
+   s += 10;
+   breakdown.basic = 10;
+ }
+
+ // 🔹 CONTENT QUALITY
+ if ((form.skills || "").length > 15) { s += 10; breakdown.content += 10; }
+ if ((form.summary || "").length > 30) { s += 10; breakdown.content += 10; }
+ if ((form.experience || "").length > 20) { s += 10; breakdown.content += 10; }
+ if ((form.projects || "").length > 20) { s += 10; breakdown.content += 10; }
+ if ((form.certifications || "").length > 10) { s += 5; breakdown.content += 5; }
+
+ // 🔹 KEYWORDS
+ if (/React|Java|SQL|API/i.test(form.skills || "")) {
+   s += 5;
+   breakdown.keywords = 5;
+ }
+
+ const finalScore = Math.min(s, 100);
+ setScore(finalScore);
+
+ // 🔥 SCORE LABEL
+ let label = "Weak ❌";
+ if (finalScore >= 60) label = "Good 👍";
+ if (finalScore >= 80) label = "Strong 🔥";
+
+ // 🔥 CHART
+ setTimeout(() => {
+   const canvas = document.getElementById("chart");
+   if (!canvas) return;
+
+   const ctx = canvas.getContext("2d");
+
+   if (window.myChart) {
+     window.myChart.destroy();
+   }
+
+   window.myChart = new Chart(ctx, {
+     type: "doughnut",
+     data: {
+       labels: ["Score", "Remaining"],
+       datasets: [{
+         data: [finalScore, 100 - finalScore],
+         backgroundColor: [
+           "#3b82f6", // blue
+           "#1f2937"  // dark
+         ],
+         borderWidth: 0,
+         cutout: "75%"
+       }]
+     },
+     options: {
+       responsive: true,
+       animation: {
+         animateRotate: true,
+         duration: 1200
+       },
+       plugins: {
+         legend: { display: false },
+         tooltip: { enabled: true }
+       }
+     },
+     plugins: [{
+       id: "centerText",
+       beforeDraw(chart) {
+         const { width } = chart;
+         const { height } = chart;
+         const ctx = chart.ctx;
+
+         ctx.restore();
+
+         ctx.font = "bold 28px Arial";
+         ctx.fillStyle = "#111";
+         ctx.textAlign = "center";
+         ctx.textBaseline = "middle";
+
+         ctx.fillText(finalScore + "%", width / 2, height / 2 - 10);
+
+         ctx.font = "14px Arial";
+         ctx.fillStyle = "#666";
+         ctx.fillText(label, width / 2, height / 2 + 15);
+
+         ctx.save();
+       }
+     }]
+   });
+
+ }, 200);
+
+ // 🔥 FEEDBACK
+ alert(
+`ATS Score: ${finalScore}/100
+
+✔ Basic Info: ${breakdown.basic}
+✔ Content: ${breakdown.content}
+✔ Keywords: ${breakdown.keywords}
+
+👉 Tip:
+${finalScore < 60 ? "Add more projects & skills"
+  : finalScore < 80 ? "Improve keywords & experience"
+  : "Excellent Resume!"}`
+ );
+};
+// JOB MATCH
+const matchJob = () => {
+ let role = "General Developer";
+
+ if (/react|html|css/i.test(form.skills)) role = "Frontend Developer";
+ if (/java|spring|Restapi/i.test(form.skills)) role = "Backend Developer";
+ if (/python|ai/i.test(form.skills)) role = "AI Engineer";
+
+ alert("Best matched role: " + role);
+};
+
+// AI (SAFE)
+const enhanceAI = async () => {
+  try {
+    const res = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=AIzaSyC33Q0KVbyPkfc04zX9FDifYhNr8P3uB7A",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: `
+You are a professional resume expert.
+
+Convert the following data into clean structured JSON ONLY.
+
+Return strictly JSON in this format:
+
+{
+  "name": "",
+  "email": "",
+  "phone": "",
+  "summary": "",
+  "skills": {
+    "programming_languages": [],
+    "tools": [],
+    "technologies": []
+  },
+  "experience": [
+    {
+      "title": "",
+      "company": "",
+      "location": "",
+      "dates": "",
+      "description": []
+    }
+  ],
+  "projects": [
+    {
+      "title": "",
+      "description": ""
+    }
+  ],
+  "education": "",
+  "certifications": "",
+  "coding": "",
+  "hobbies": ""
+}
+
+DATA:
+${JSON.stringify(form)}
+
+Return full improved resume.`
+                }
+              ]
+            }
+          ]
+        })
+      }
+    );
+
+    const data = await res.json();
+
+    console.log("FULL RESPONSE:", data);
+
+    // ❌ HANDLE API ERROR
+    if (data.error) {
+      setAiOutput("❌ API ERROR: " + data.error.message);
+      return;
+    }
+
+    const output =
+      data?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+    if (!output) {
+      setAiOutput("❌ No response from AI (empty result)");
+      return;
+    }
+
+    const formatted =formatResume(output);
+    setAiOutput(formatted);
+
+  } catch (err) {
+    console.error(err);
+    setAiOutput("❌ Network/API failed");
+  }
+};
+
+return (
+<div className={`min-h-screen p-6 ${dark ? "bg-gray-900" : "bg-white text-black"}`}>
+
+{/* HEADER */}
+<div className="flex justify-between mb-6">
+<h1 className="text-3xl font-bold">🚀 AI Resume Builder</h1>
+
+<div className="flex gap-2">
+<button onClick={()=>setDark(!dark)} className="bg-blue-500 px-4 py-2 rounded">
+Toggle Mode
+</button>
+
+<button onClick={()=>setTemplate(template==="modern"?"simple":"modern")}
+className="bg-pink-500 px-4 py-2 rounded">
+Template
+</button>
+</div>
+</div>
+
+<div className="grid md:grid-cols-2 gap-6">
+
+{/* FORM */}
+<div className="bg-white/10 p-6 rounded-xl">
+
+{["name","email","phone","summary","skills","experience","education","projects","certifications","coding","hobbies"]
+.map(field => (
+<div key={field} className="mb-3">
+<input
+name={field}
+placeholder={field.toUpperCase()}
+value={form[field]}
+onChange={handleChange}
+className="w-full p-2 bg-black/40 border rounded"
+/>
+<p className="text-red-400 text-sm">{errors[field]}</p>
+</div>
+))}
+
+<button onClick={enhanceAI} className="w-full mt-3 bg-blue-500 py-2 rounded">
+🤖 AI Enhance
+</button>
+
+<button onClick={calculateATS} className="w-full mt-2 bg-yellow-500 py-2 rounded">
+🎯 ATS Score
+</button>
+
+<button onClick={matchJob} className="w-full mt-2 bg-purple-500 py-2 rounded">
+💼 Job Match
+</button>
+
+</div>
+
+{/* PREVIEW */}
+{/* PREVIEW */}
+<div
+  id="resume"
+  className={template === "modern"
+    ? "bg-white text-black p-6 rounded-xl"
+    : "border p-6"}
+>
+
+  {aiOutput ? (
+    // ✅ SHOW AI RESUME
+    <div style={{ whiteSpace: "pre-wrap" }}>
+      {aiOutput}
+    </div>
+  ) : (
+    // ✅ SHOW NORMAL FORM BEFORE AI CLICK
+    <>
+      <h2 className="text-xl font-bold">{form.name}</h2>
+      <p>{form.email} | {form.phone}</p>
+
+      <h3>Summary</h3>
+      <p>{form.summary}</p>
+
+      <h3>Skills</h3>
+      <p>{form.skills}</p>
+
+      <h3>Experience</h3>
+      <p>{form.experience}</p>
+
+      <h3>Projects</h3>
+      <p>{form.projects}</p>
+
+      <h3>Certifications</h3>
+      <p>{form.certifications}</p>
+
+      <h3>Coding</h3>
+      <p>{form.coding}</p>
+
+      <h3>Hobbies</h3>
+      <p>{form.hobbies}</p>
+    </>
+  )}
+<button onClick={downloadPDF}
+className="w-full mt-2 py-2 bg-green-600 rounded">
+📄 Download PDF
+</button>
+</div>
+
+</div>
+
+{aiOutput && (
+<div className="mt-6 p-4 bg-white/10 rounded">
+<pre>{aiOutput}</pre>
+</div>
+)}
+
+
+</div>
+
+);
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+
+</script>
+
+</body>
+</html>
